@@ -1,6 +1,7 @@
 FROM ghcr.io/home-assistant/base:3.23
 RUN apk add --no-cache python3 mpv pulseaudio-utils ca-certificates
 COPY radio_engine.py /radio_engine.py
+COPY panel /panel
 COPY setup_key.py /setup_key.py
 COPY install_integration.py /install_integration.py
 COPY bundled_integration/little_radio /bundled_integration/little_radio

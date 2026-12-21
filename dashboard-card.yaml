@@ -9,13 +9,20 @@ cards:
     state_content: now_playing
     features_position: bottom
     features:
-      - type: media-player-source
       - type: media-player-playback
         controls:
           - media_play_pause
           - media_stop
       - type: media-player-volume-slider
         show_mute_button: true
+  - type: tile
+    entity: select.little_radio_station
+    name: Station
+    icon: mdi:radio-tower
+    hide_state: true
+    features:
+      - type: select-options
+        style: dropdown
   - type: tile
     entity: select.little_radio_audio_output
     name: Audio output

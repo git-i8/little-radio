@@ -45,7 +45,7 @@ class InstallTests(unittest.TestCase):
         (other / "keep.txt").write_text("keep")
         (self.dest / "__pycache__").mkdir()
         (self.dest / "__pycache__/file.pyc").write_bytes(b"cache")
-        self.bump("3.2.0")
+        self.bump("4.0.0")
         self.assertEqual(install(self.config, self.source), "updated")
         self.assertEqual(fingerprints(self.source), fingerprints(self.dest))
         self.assertEqual((other / "keep.txt").read_text(), "keep")
@@ -60,7 +60,7 @@ class InstallTests(unittest.TestCase):
     def test_modified_managed_copy_not_overwritten(self):
         install(self.config, self.source)
         (self.dest / "api.py").write_text("# customized")
-        self.bump("3.2.0")
+        self.bump("4.0.0")
         with self.assertRaisesRegex(InstallError, "modified"):
             install(self.config, self.source)
         self.assertEqual((self.dest / "api.py").read_text(), "# customized")
@@ -72,12 +72,12 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.dest / MARKER).exists())
 
     def test_no_downgrade(self):
-        self.bump("3.2.0")
+        self.bump("4.0.0")
         install(self.config, self.source)
         self.bump("3.0.0")
         with self.assertRaisesRegex(InstallError, "equal or newer"):
             install(self.config, self.source)
-        self.assertEqual(json.loads((self.dest / "manifest.json").read_text())["version"], "3.2.0")
+        self.assertEqual(json.loads((self.dest / "manifest.json").read_text())["version"], "4.0.0")
 
     def test_symlink_dest_rejected(self):
         external = self.root / "external"
@@ -99,7 +99,7 @@ class InstallTests(unittest.TestCase):
     def test_rollback_if_staged_rename_fails(self):
         install(self.config, self.source)
         previous = fingerprints(self.dest)
-        self.bump("3.2.0")
+        self.bump("4.0.0")
         orig = Path.rename
         def fake_rename(path, dest):
             if path.name == "new":

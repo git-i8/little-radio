@@ -2,6 +2,7 @@
 import hmac
 import re
 from collections import Counter
+from datetime import datetime
 from setup_key import ensure_api_key, register_discovery
 import json
 import logging
@@ -14,13 +15,31 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 LOG = logging.getLogger("little_radio")
 PORT = 8099
+INGRESS_PORT = 8100
+SUPERVISOR_IP = "172.30.32.2"
 OPTIONS_PATH = Path("/data/options.json")
 STATE_PATH = Path("/data/radio-state.json")
 SOCKET_PATH = Path("/tmp/little-radio-mpv.sock")
 DEFAULT_OUTPUT_LABEL = "System default"
+RETRY_DELAYS = (2, 5, 10, 20, 40, 60)
+STALL_TIMEOUT = 45
+ABC_STREAMS = {
+    ("streaming.abc-cdn.net.au", "/audio/hls/triplejnsw.m3u8"): "triplej",
+    ("streaming.abc-cdn.net.au", "/audio/hls/doublejnsw.m3u8"): "doublej",
+    ("streaming.abc-cdn.net.au", "/audio/hls/triplejunearthed.m3u8"): "unearthed",
+    ("abc.streamguys1.com", "/live/triplejunearthed/icecast.audio"): "unearthed",
+    ("abc.streamguys1.com", "/live/doublejnsw/icecast.audio"): "doublej",
+    ("live-radio01.mediahubaustralia.com", "/2TJW/aac/"): "triplej",
+}
+PANEL_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/radio.css": ("radio.css", "text/css; charset=utf-8"),
+    "/radio.js": ("radio.js", "text/javascript; charset=utf-8"),
+}
 
 
 class RadioError(Exception):
@@ -75,6 +94,29 @@ def format_track(metadata, station):
     return artist, title
 
 
+def abc_track(service, now=None):
+    """Return the latest ABC track only while its broadcast window is current."""
+    url = f"https://music.abcradio.net.au/api/v1/plays/search.json?station={service}&limit=1"
+    try:
+        with urlopen(url, timeout=5) as response:
+            payload = json.loads(response.read(256 * 1024))
+        item = payload["items"][0]
+        if item["service_id"] != service:
+            return None
+        start = datetime.fromisoformat(item["played_time"])
+        duration = item["recording"]["duration"]
+        if start.tzinfo is None or type(duration) not in (int, float) or not 0 < duration <= 3600:
+            return None
+        end = start.timestamp() + duration
+        if start.timestamp() <= (time.time() if now is None else now) < end:
+            artist, title = format_track(item["summary"], "")
+            if title:
+                return artist, title, end
+    except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
 class MPVRadio:
     def __init__(self, options, state_path=STATE_PATH, socket_path=SOCKET_PATH):
         self.stations = parse_stations(options["stations"])
@@ -86,11 +128,16 @@ class MPVRadio:
         self.selected = next(iter(self.stations))
         self.volume = max(0, min(100, int(options.get("initial_volume", 70))))
         self.muted = False
+        self.station_switches = options.get("station_switches", False)
         self._lock = threading.RLock()
         self._proc = None
         self._started = 0.0
         self._error = None
         self._paused = False
+        self._retry_at = None
+        self._retry_count = 0
+        self._playing_since = None
+        self._abc_track = None
         self._restore()
 
     def _restore(self):
@@ -174,11 +221,12 @@ class MPVRadio:
                 return
             if target != "default" and target not in sinks:
                 raise BadRequest("Audio output is disconnected")
-            was_on, paused = self._playing_process(), self._paused
+            was_on, paused = self._proc is not None or self._retry_at is not None, self._paused
             self.output = target
             self.output_label = label
             self._save()
             if was_on:
+                self._cancel_retry()
                 self._start(paused=paused)
 
     def _ipc(self, command, timeout=0.7):
@@ -215,35 +263,42 @@ class MPVRadio:
                     self._proc.wait()
             self._proc = None
         self.socket_path.unlink(missing_ok=True)
-        self._paused = False
+        self._abc_track = None
+        self._playing_since = None
 
     def _playing_process(self):
-        if self._proc is None:
-            return False
-        if self._proc.poll() is None:
-            return True
-        LOG.warning("Radio stream ended (mpv exit code %s)", self._proc.returncode)
-        self._error = "Stream ended or could not be played. Try another station or check the app log."
-        self._stop_process()
-        return False
+        return self._proc is not None and self._proc.poll() is None
 
-    def _start(self, paused=False):
-        if not self._output_available():
-            self._stop_process()
+    def _cancel_retry(self):
+        self._retry_at = None
+        self._retry_count = 0
+
+    def _schedule_retry(self, reason):
+        self._stop_process()
+        delay = RETRY_DELAYS[min(self._retry_count, len(RETRY_DELAYS) - 1)]
+        self._retry_count += 1
+        self._retry_at = time.monotonic() + delay
+        self._error = f"{reason} Reconnecting in {delay} seconds."
+        LOG.warning("%s", self._error)
+
+    def _start(self, paused=False, sinks=None):
+        self._stop_process()
+        self._paused = paused
+        if not self._output_available(sinks):
             self._error = "Audio output unavailable. Turn on and reconnect the speaker."
             raise RadioError(self._error)
-        self._stop_process()
         self._error = None
         audio_flag = "--ao=pulse" if self.output == "default" else f"--audio-device=pulse/{self.output}"
         args = ["mpv", "--no-config", "--no-input-terminal", "--load-scripts=no", "--ytdl=no",
-                "--vid=no", "--audio-display=no", "--msg-level=all=warn", "--network-timeout=10",
+                "--vid=no", "--audio-display=no", "--osd-level=0", "--msg-level=all=warn",
+                "--network-timeout=30", "--cache=yes", "--cache-secs=15",
+                "--cache-pause=yes", "--cache-pause-initial=yes", "--cache-pause-wait=3",
                 audio_flag, "--volume-max=100", f"--volume={self.volume}",
                 f"--mute={'yes' if self.muted else 'no'}", f"--pause={'yes' if paused else 'no'}", f"--input-ipc-server={self.socket_path}",
                 "--", self.stations[self.selected]]
         try:
             self._proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True)
             self._started = time.monotonic()
-            self._paused = paused
         except OSError as exc:
             self._error = "Audio engine could not start; check the app log."
             LOG.error("mpv start failed: %s", exc)
@@ -252,6 +307,7 @@ class MPVRadio:
 
     def play(self):
         with self._lock:
+            self._cancel_retry()
             if not self._playing_process():
                 self._start()
             elif self._paused:
@@ -261,13 +317,25 @@ class MPVRadio:
 
     def pause(self):
         with self._lock:
-            if self._playing_process() and not self._paused:
-                self._set_live_property("pause", True)
-                self._paused = True
+            if self._paused or (self._proc is None and self._retry_at is None):
+                return
+            self._cancel_retry()
+            self._paused = True
+            self._error = None
+            self._playing_since = None
+            if self._playing_process():
+                try:
+                    self._set_live_property("pause", True)
+                    return
+                except RadioError:
+                    LOG.info("Closing the stream because MPV did not respond to Pause")
+            self._stop_process()
 
     def stop(self):
         with self._lock:
             self._stop_process()
+            self._cancel_retry()
+            self._paused = False
             self._error = None
 
     def select(self, station):
@@ -276,10 +344,11 @@ class MPVRadio:
                 raise BadRequest("Choose a configured station")
             if station == self.selected:
                 return
-            was_on, paused = self._playing_process(), self._paused
+            was_on, paused = self._proc is not None or self._retry_at is not None, self._paused
             self.selected = station
             self._save()
             if was_on:
+                self._cancel_retry()
                 self._start(paused=paused)
 
     def play_station(self, station):
@@ -292,6 +361,7 @@ class MPVRadio:
             else:
                 self.selected = station
                 self._save()
+                self._cancel_retry()
                 self._start()
 
     def stop_station(self, station):
@@ -333,35 +403,80 @@ class MPVRadio:
             self.muted = muted
             self._save()
 
+    def update_abc_track(self):
+        # The HTTP request runs outside the playback lock and never blocks controls.
+        with self._lock:
+            if self._paused or not self._playing_process():
+                return
+            stream = urlsplit(self.stations[self.selected])
+            service = ABC_STREAMS.get((stream.hostname, stream.path))
+            process = self._proc
+        if service:
+            track = abc_track(service)
+            with self._lock:
+                if self._proc is process and not self._paused:
+                    self._abc_track = track
+
+    def _playback_state(self, sinks):
+        if self._proc is None and self._retry_at is None:
+            return "paused" if self._paused else "off"
+        if not self._output_available(sinks):
+            self.stop()
+            self._error = "Audio output disconnected. Reconnect your speaker and press Play."
+            return "off"
+        now = time.monotonic()
+        if self._proc is not None and not self._playing_process():
+            if self._paused:
+                self._stop_process()
+                return "paused"
+            self._schedule_retry(f"Stream ended (MPV exit code {self._proc.returncode}).")
+        if self._retry_at is not None:
+            if now >= self._retry_at:
+                self._retry_at = None
+                try:
+                    self._start(sinks=sinks)
+                except RadioError:
+                    self._schedule_retry("Could not reconnect to the stream.")
+            return "buffering"
+        if self._paused:
+            return "paused"
+        if self._get("core-idle") is False and self._get("paused-for-cache") is not True:
+            self._started = time.monotonic()
+            if self._playing_since is None:
+                self._playing_since = self._started
+            elif self._started - self._playing_since >= 30:
+                self._cancel_retry()
+            return "playing"
+        self._playing_since = None
+        if now - self._started >= STALL_TIMEOUT:
+            self._schedule_retry("The stream stopped delivering audio.")
+        return "buffering"
+
+    def monitor_playback(self):
+        with self._lock:
+            if self._proc is not None or self._retry_at is not None:
+                self._playback_state(self._list_outputs())
+
     def snapshot(self):
         with self._lock:
             sinks = self._list_outputs()
             output_ok = self._output_available(sinks)
             choices, selected_label = self._output_choices(sinks)
-            state, artist, title = "off", None, None
-            if self._playing_process():
-                if not output_ok:
-                    self._stop_process()
-                    self._error = "Audio output disconnected; reconnect or choose an available speaker and press Play."
-                else:
-                    idle = self._get("core-idle")
-                    state = "paused" if self._paused else ("playing" if idle is False else "buffering")
-                    if state == "buffering" and time.monotonic() - self._started > 40:
-                        self._stop_process()
-                        self._error = "No audio received; try another station or check the speaker."
-                        state = "off"
-                    elif state == "playing":
-                        self._started = time.monotonic()
-                    if state in {"playing", "paused"}:
-                        artist, title = format_track(self._get("metadata"), self.selected)
+            state = self._playback_state(sinks)
+            artist, title = None, None
+            if self._proc is not None and state in {"playing", "paused"}:
+                artist, title = format_track(self._get("metadata"), self.selected)
+                if state == "playing" and not title and self._abc_track and time.time() < self._abc_track[2]:
+                    artist, title, _ = self._abc_track
             now_playing = f"{artist} — {title}" if artist and title else (title or self.selected)
             return {"state": state, "station": self.selected, "stations": list(self.stations),
                     "volume": self.volume / 100, "muted": self.muted, "output": self.output,
                     "outputs": list(choices), "output_selected": selected_label, "output_available": output_ok,
-                    "artist": artist, "title": title, "now_playing": now_playing, "error": self._error}
+                    "artist": artist, "title": title, "now_playing": now_playing, "error": self._error,
+                    "station_switches": self.station_switches}
 
 
-def make_handler(radio, api_key):
+def make_handler(radio, api_key, *, ingress=False):
     key = api_key.encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -382,6 +497,14 @@ def make_handler(radio, api_key):
             self.wfile.write(payload)
 
         def authorized(self):
+            if ingress:
+                # The Supervisor authenticates the browser. The header blocks cross-origin form posts.
+                if self.client_address[0] == SUPERVISOR_IP and (
+                    self.command == "GET" or self.headers.get("X-Little-Radio") == "1"
+                ):
+                    return True
+                self.send_json(403, {"error": "Open Little Radio through Home Assistant"})
+                return False
             received = self.headers.get("Authorization", "").encode()
             if hmac.compare_digest(received, b"Bearer " + key):
                 return True
@@ -389,9 +512,21 @@ def make_handler(radio, api_key):
             return False
 
         def do_GET(self):
-            if self.path == "/health":
+            if ingress and not self.authorized():
+                return
+            if ingress and self.path in PANEL_FILES:
+                filename, content_type = PANEL_FILES[self.path]
+                body = (Path(__file__).parent / "panel" / filename).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Security-Policy", "default-src 'self'; base-uri 'none'; form-action 'none'")
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/health":
                 self.send_json(200, {"status": "ok"})
-            elif self.authorized():
+            elif ingress or self.authorized():
                 if self.path == "/v1/state":
                     self.send_json(200, radio.snapshot())
                 else:
@@ -439,16 +574,21 @@ def main():
         raise SystemExit(str(exc)) from None
     radio = MPVRadio(options)
     server = ThreadingHTTPServer(("0.0.0.0", PORT), make_handler(radio, api_key))
+    panel = ThreadingHTTPServer(("0.0.0.0", INGRESS_PORT), make_handler(radio, api_key, ingress=True))
     server.daemon_threads = True
+    panel.daemon_threads = True
     stopping = threading.Event()
 
     def monitor():
         while not stopping.wait(3):
             try:
-                if radio._proc is not None:
-                    radio.snapshot()  # Stop when output disappears, even without dashboard polling.
+                radio.monitor_playback()
             except Exception:
                 LOG.exception("Audio monitor failed")
+
+    def monitor_abc():
+        while not stopping.wait(10):
+            radio.update_abc_track()
 
     def terminate(_signum, _frame):
         raise SystemExit(0)
@@ -456,6 +596,8 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGINT, terminate)
     threading.Thread(target=monitor, daemon=True).start()
+    threading.Thread(target=monitor_abc, daemon=True).start()
+    threading.Thread(target=panel.serve_forever, daemon=True).start()
     threading.Thread(target=register_discovery, args=(api_key, stopping), daemon=True).start()
     LOG.info("Little Radio ready. Output: %s. Private API port: %s.", radio.output, PORT)
     try:
@@ -463,6 +605,8 @@ def main():
     finally:
         stopping.set()
         server.server_close()
+        panel.shutdown()
+        panel.server_close()
         radio.stop()
 
 

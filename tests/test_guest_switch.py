@@ -78,5 +78,22 @@ class TestGuestSwitch(unittest.IsolatedAsyncioTestCase):
         listener()
         self.assertEqual(add.call_count, count)
 
+    async def test_preset_switches_opt_in(self):
+        hass = Mock(data={"little_radio": {"entry": self.coordinator}})
+        add = Mock()
+        self.coordinator.data["station_switches"] = False
+        await switch.async_setup_entry(hass, self.entry, add)
+        add.assert_called_once()
+        self.assertIsInstance(add.call_args.args[0][0], switch.RadioSwitch)
+
+        listener = self.coordinator.async_add_listener.call_args.args[0]
+        self.coordinator.data["station_switches"] = True
+        listener()
+        preset = add.call_args.args[0][0]
+        self.assertIsInstance(preset, switch.RadioPresetSwitch)
+        self.assertTrue(preset.available)
+        self.coordinator.data["station_switches"] = False
+        self.assertFalse(preset.available)
+
 if __name__ == "__main__":
     unittest.main()

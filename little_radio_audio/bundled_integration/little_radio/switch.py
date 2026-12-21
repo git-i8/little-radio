@@ -15,6 +15,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     @callback
     def add_presets():
+        if not coordinator.data.get("station_switches", True):
+            return
         new_entities = []
         for station in coordinator.data.get("stations", []):
             if station not in seen:
@@ -57,7 +59,8 @@ class RadioPresetSwitch(RadioEntity, SwitchEntity):
 
     @property
     def available(self):
-        return super().available and self.station in self.coordinator.data.get("stations", [])
+        return (super().available and self.coordinator.data.get("station_switches", True)
+                and self.station in self.coordinator.data.get("stations", []))
 
     @property
     def is_on(self):

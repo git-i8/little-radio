@@ -1,4 +1,4 @@
-"""Station dropdown for guest dashboards."""
+"""Station and speaker selectors."""
 from homeassistant.components.select import SelectEntity
 from .const import DOMAIN
 from .entity import RadioEntity

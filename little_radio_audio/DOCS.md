@@ -1,9 +1,9 @@
-# Little Radio 3.1
+# Little Radio 3.2
 
 1. Install and start this app. Keep **Install bundled Home Assistant integration** enabled and leave the API key blank for automatic setup.
 2. Restart Home Assistant Core once (Settings → System → Restart Home Assistant).
 3. Open **Settings → Devices & services → Discovered**. Select **Configure** on Little Radio and confirm to create the device and its entities. If the discovery card is missing, check the app log for discovery registration. You can also use **Add Integration → Little Radio** with the app's internal hostname and the API key from Configuration.
-4. Add the media player and audio output selector to your dashboard.
+4. Enable **Show in sidebar** on the Little Radio app page to open the radio controls from the sidebar, or add the media player and dropdowns to your dashboard.
 
 ## Dashboard
 
@@ -21,13 +21,20 @@ cards:
     state_content: now_playing
     features_position: bottom
     features:
-      - type: media-player-source
       - type: media-player-playback
         controls:
           - media_play_pause
           - media_stop
       - type: media-player-volume-slider
         show_mute_button: true
+  - type: tile
+    entity: select.little_radio_station
+    name: Station
+    icon: mdi:radio-tower
+    hide_state: true
+    features:
+      - type: select-options
+        style: dropdown
   - type: tile
     entity: select.little_radio_audio_output
     name: Audio output
@@ -36,16 +43,15 @@ cards:
     features:
       - type: select-options
         style: dropdown
-
 ```
 
 ## Stations and speakers
 
-Set station presets in the app Configuration tab with unique names and direct HTTP(S) audio URLs. Save and restart the app. Track metadata is displayed when the station supplies it. Choose an already-connected speaker from the Audio output entity. Volume is the radio's software volume, not the shared system volume, and other audio may mix with it.
+Set station presets in the app Configuration tab with unique names and direct HTTP(S) audio URLs. Save and restart the app. The media player shows track title and artist from the stream or, for supported ABC stations, from ABC’s track listings. The station name is shown when track data is unavailable. Dropped streams reconnect automatically while Play is active. Stop or Pause cancels a pending retry. Choose an already-connected speaker from the Audio output entity. Volume is the radio's software volume, not the shared system volume, and other audio may mix with it.
 
 ## HAPass guest access
 
-Add the Little Radio media player (play/pause/stop/volume) and the individual **Little Radio Station …** switches to the guest access link. Switching a preset on starts it; switching it off stops it only if that station is active. HAPass does not document dropdown support, so the separate station switches provide a supported switch interface. The audio output selector can remain private; guests never see or need the local radio API key. Actual HAPass and HA OS operation still require live verification.
+To use preset switches, enable **Expose station switches for guest access** in the app configuration and restart the app. Add the Little Radio media player (play/pause/stop/volume) and the individual **Little Radio Station …** switches to the guest access link. Switching a preset on starts it; switching it off stops it only if that station is active. HAPass does not document dropdown support, so the separate station switches provide a supported switch interface. The audio output selector can remain private; guests never see or need the local radio API key. Actual HAPass and HA OS operation still require live verification.
 
 ## Permissions and updates
 

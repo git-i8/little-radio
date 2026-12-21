@@ -1,3 +1,9 @@
+# 3.2.0
+- Add an optional Little Radio sidebar panel with station and speaker dropdowns.
+- Use the native Station select for the dashboard and make individual preset switches opt-in.
+- Use ABC's published track listings when the built-in ABC streams lack song metadata.
+- Buffer live audio and retry dropped streams with increasing delays while playback is active. Pause and Stop cancel retries.
+
 # 3.1.1
 - Use the Supervisor socket when provided and retain support for token-based Supervisor connections.
 - Retry Little Radio discovery after a temporary Supervisor failure.

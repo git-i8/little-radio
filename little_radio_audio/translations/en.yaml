@@ -14,3 +14,6 @@ configuration:
   stations:
     name: Radio stations
     description: Add names and direct HTTP(S) audio stream URLs for stations.
+  station_switches:
+    name: Expose station switches for guest access
+    description: Enable individual preset switches for HAPass. The Station dropdown is always available.

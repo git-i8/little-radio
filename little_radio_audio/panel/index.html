@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Little Radio</title>
+  <link rel="stylesheet" href="radio.css">
+  <script src="radio.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Little Radio</h1>
+    <section aria-label="Now playing">
+      <p id="status"></p>
+      <h2 id="track">Connecting…</h2>
+      <p id="artist" hidden></p>
+    </section>
+    <fieldset id="controls" disabled>
+      <legend class="visually-hidden">Radio controls</legend>
+      <label for="station">Station</label>
+      <select id="station"></select>
+      <label for="speaker">Audio output</label>
+      <select id="speaker"></select>
+      <div class="transport">
+        <button type="button" id="play">Play</button>
+        <button type="button" id="stop">Stop</button>
+      </div>
+      <label for="volume">Volume <output id="level" for="volume"></output></label>
+      <input id="volume" type="range" min="0" max="100">
+    </fieldset>
+    <p id="message" role="status" hidden></p>
+  </main>
+</body>
+</html>

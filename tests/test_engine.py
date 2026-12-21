@@ -1,5 +1,7 @@
 """App API and playback state machine tests (simulated MPV and PulseAudio)."""
+from contextlib import closing
 import http.client
+from io import BytesIO
 import importlib.util
 import json
 from pathlib import Path
@@ -7,7 +9,7 @@ import tempfile
 import sys
 import threading
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 source = Path(__file__).parents[1] / "little_radio_audio/radio_engine.py"
 sys.path.insert(0, str(source.parent))
@@ -47,6 +49,9 @@ class TestEngine(unittest.TestCase):
         self.popen.assert_not_called()
         self.radio.play()
         args = self.popen.call_args.args[0]
+        self.assertIn("--network-timeout=30", args)
+        self.assertIn("--cache-secs=15", args)
+        self.assertIn("--cache-pause-initial=yes", args)
         self.assertIn("--audio-device=pulse/" + OPTIONS["audio_output"], args)
         self.assertEqual(args[-1], "https://example.org/b.aac")
         self.assertEqual(self.radio.snapshot()["state"], "playing")
@@ -118,8 +123,113 @@ class TestEngine(unittest.TestCase):
         self.radio.play()
         self.ipc.return_value = True
         self.radio._started -= 45
-        self.assertEqual(self.radio.snapshot()["state"], "off")
-        self.assertIsNotNone(self.radio._error)
+        self.assertEqual(self.radio.snapshot()["state"], "buffering")
+        self.assertIsNone(self.radio._proc)
+        self.assertIn("Reconnecting", self.radio._error)
+
+    def test_clean_mpv_exit_retries_with_backoff_and_same_settings(self):
+        self.radio.play_station("B")
+        self.radio.select_output("USB speaker")
+        self.radio.set_volume(28)
+        self.radio.set_mute(True)
+        clock = patch.object(engine.time, "monotonic", return_value=100).start()
+        self.radio._proc.returncode = 0
+        self.radio.monitor_playback()
+        attempts = self.popen.call_count
+        clock.return_value = 101
+        self.radio.monitor_playback()
+        self.assertEqual(self.popen.call_count, attempts)
+        clock.return_value = 102
+        self.radio.monitor_playback()
+        args = self.popen.call_args.args[0]
+        self.assertEqual(self.popen.call_count, attempts + 1)
+        self.assertIn("--audio-device=pulse/alsa_output.usb", args)
+        self.assertIn("--volume=28", args)
+        self.assertIn("--mute=yes", args)
+        self.assertEqual(args[-1], "https://example.org/b.aac")
+        self.radio._proc.returncode = 0
+        self.radio.monitor_playback()
+        self.assertEqual(self.radio._retry_at, 107)
+        clock.return_value = 107
+        self.radio.monitor_playback()
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+        clock.return_value = 137
+        self.radio.monitor_playback()
+        self.radio._proc.returncode = 0
+        self.radio.monitor_playback()
+        self.assertEqual(self.radio._retry_at, 139)
+
+    def test_pause_and_stop_cancel_pending_reconnection(self):
+        for command, expected in ((self.radio.pause, "paused"), (self.radio.stop, "off")):
+            with self.subTest(command=command.__name__):
+                self.radio.play()
+                self.radio._proc.returncode = 0
+                self.radio.monitor_playback()
+                attempts = self.popen.call_count
+                command()
+                self.assertIsNone(self.radio._retry_at)
+                self.radio.monitor_playback()
+                self.assertEqual(self.radio.snapshot()["state"], expected)
+                self.assertEqual(self.popen.call_count, attempts)
+
+    def test_station_change_replaces_pending_reconnection(self):
+        self.radio.play_station("A")
+        self.radio._proc.returncode = 0
+        self.radio.monitor_playback()
+        self.radio.select("B")
+        self.assertIsNone(self.radio._retry_at)
+        self.assertEqual(self.popen.call_args.args[0][-1], "https://example.org/b.aac")
+
+    def test_abc_metadata_respects_broadcast_window(self):
+        item = {"service_id": "doublej", "played_time": "2026-12-21T02:00:00+00:00",
+                "recording": {"duration": 180}, "summary": {"title": "A Song", "artist": "An Artist"}}
+        start = engine.datetime.fromisoformat(item["played_time"]).timestamp()
+        with patch.object(engine, "urlopen", side_effect=lambda *args, **kw: BytesIO(
+            json.dumps({"items": [item]}).encode()
+        )):
+            self.assertEqual(engine.abc_track("doublej", now=start + 60),
+                             ("An Artist", "A Song", start + 180))
+            self.assertIsNone(engine.abc_track("doublej", now=start + 181))
+            self.assertIsNone(engine.abc_track("doublej", now=start - 1))
+            self.assertIsNone(engine.abc_track("unearthed", now=start + 60))
+
+    def test_abc_metadata_falls_back_without_overriding_stream_tags(self):
+        self.radio.stations["A"] = "https://streaming.abc-cdn.net.au/audio/hls/doublejnsw.m3u8?source=web"
+        self.radio.play()
+        with patch.object(engine, "abc_track", return_value=("ABC Artist", "ABC Song", engine.time.time() + 60)) as lookup:
+            self.radio.update_abc_track()
+        lookup.assert_called_once_with("doublej")
+        self.assertEqual(self.radio.snapshot()["now_playing"], "ABC Artist — ABC Song")
+        self.ipc.side_effect = lambda command, *a: {"icy-title": "Live Artist - Live Track"} if command[-1] == "metadata" else False
+        self.assertEqual(self.radio.snapshot()["now_playing"], "Live Artist — Live Track")
+        self.radio.select("B")
+        self.assertIsNone(self.radio._abc_track)
+
+    def test_ingress_requires_supervisor_and_header_for_controls(self):
+        with engine.ThreadingHTTPServer(("127.0.0.1", 0), engine.make_handler(self.radio, KEY, ingress=True)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def call(method, path, headers=None):
+                with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
+                    conn.request(method, path, headers=headers or {})
+                    response = conn.getresponse()
+                    return response.status, response.read()
+
+            try:
+                self.assertEqual(call("GET", "/")[0], 403)
+                self.assertEqual(call("GET", "/v1/state")[0], 403)
+                with patch.object(engine, "SUPERVISOR_IP", "127.0.0.1"):
+                    status, page = call("GET", "/")
+                    self.assertEqual(status, 200)
+                    self.assertIn(b'id="station"', page)
+                    self.assertNotIn(KEY.encode(), page)
+                    self.assertEqual(call("GET", "/radio.js")[0], 200)
+                    self.assertEqual(call("POST", "/v1/play")[0], 403)
+                    self.assertEqual(call("POST", "/v1/play", {"X-Little-Radio": "1"})[0], 200)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_switch_audio_output_while_playing_and_restore(self):
         self.assertEqual(self.radio.snapshot()["output_selected"], "Bluetooth speaker")

@@ -11,7 +11,7 @@ Little Radio is an internet radio for Home Assistant OS, with a native media pla
 5. Restart **Home Assistant Core** once to load the new integration (Settings → System → Restart Home Assistant). Do not merely restart the app.
 6. Go to **Settings → Devices & services → Discovered**, select **Little Radio**, then **Configure** and confirm. This creates the **Little Radio** device and its media player, switches and selectors. If the discovery card is missing, check the app log for discovery registration or open **Add Integration → Little Radio**. For manual setup, use the app's internal hostname (`1858277d-little-radio-audio` for this repository) and the private key from its Configuration.
 
-Add the native media player to your dashboard, or paste [dashboard-card.yaml](dashboard-card.yaml) into a Manual dashboard card for station, speaker, track and playback controls together. If Home Assistant chose different entity IDs, update the YAML.
+Enable **Show in sidebar** on the Little Radio app page for playback controls and station and speaker dropdowns. Add the native media player to your dashboard, or paste [dashboard-card.yaml](dashboard-card.yaml) into a Manual dashboard card for station, speaker, track and playback controls together. If Home Assistant chose different entity IDs, update the YAML.
 
 ## Radio controls
 
@@ -19,17 +19,17 @@ Add the native media player to your dashboard, or paste [dashboard-card.yaml](da
 - `switch.little_radio_power` — power switch.
 - `select.little_radio_station` — station selector.
 - `select.little_radio_audio_output` — audio output selector.
-- Individual **Station …** switches — guest-friendly preset playback; one per configured station.
+- Optional **Station …** switches — enable **Expose station switches for guest access** in app Configuration to use one switch per preset.
 
 ### Guest access through HAPass
 
-HAPass documents support for media-player play/pause/stop/volume and ordinary switch on/off, but not select dropdowns or media-player source selection. Little Radio 3.1 adds a regular switch per configured station, e.g. **Little Radio Station triple j (NSW)**. Switching on starts that preset; switching it off stops only that preset if it is active. Selecting another preset sets the previous switch off. Presets are discovered automatically as the app's station list changes. A deleted or renamed station's old entity becomes unavailable; remove stale entries from HAPass as needed.
+HAPass documents support for media-player play/pause/stop/volume and ordinary switch on/off, but not select dropdowns or media-player source selection. When preset switches are enabled, each station gets a regular switch such as **Little Radio Station triple j (NSW)**. Switching to dropdown-only mode can leave previously registered switches visible as unavailable. Switching on starts that preset; switching it off stops only that preset if it is active. Selecting another preset sets the previous switch off. Presets are discovered automatically as the app's station list changes. A deleted or renamed station's old entity becomes unavailable; remove stale entries from HAPass as needed.
 
 In HAPass, add the Little Radio media player and whichever individual station switches guests are allowed to use to the guest link. Keep the Audio output selector private. Use HAPass's ordinary scoped guest token; guests never need Little Radio's local API key. This is designed against the documented HAPass controls, not yet tested with a live HAPass installation. See https://github.com/Rohithkadaveru/ha-pass#supported-entity-types.
 
  The Bluetooth speaker needs to be connected to Home Assistant already. Choose a detected output by its display name. Audio may mix with doorbell or other audio programs using the same PulseAudio sink; the radio volume is independent of the system sink volume. The app does not alter the system volume or connect Bluetooth speakers itself.
 
-Use the app's Configuration tab to change direct radio stream URLs and preset names. Save and restart after modifying them. Artist and title depend on what the selected stream transmits. The station name is displayed if metadata is unavailable.
+Use the app's Configuration tab to change direct radio stream URLs and preset names. Save and restart after modifying them. Little Radio uses track tags from the stream or ABC’s published listings for supported ABC streams. It shows the station name when track data is unavailable. If a stream drops, Little Radio retries automatically with increasing delays and keeps the station, speaker, volume and mute settings. Pause and Stop cancel reconnection.
 
 ## Integration file management and permissions
 
@@ -49,4 +49,4 @@ Remove the Little Radio integration entry from Devices & services, then uninstal
 
 ## Development status
 
-Experimental v3.1.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. The container has not yet been built and tested on a live Home Assistant OS host. Actual stream availability, Bluetooth output and integration discovery must be verified on the target system.
+Experimental v3.2.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. The container has not yet been built and tested on a live Home Assistant OS host. Actual stream availability, Bluetooth output and integration discovery must be verified on the target system.

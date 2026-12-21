@@ -1,5 +1,5 @@
 name: Little Radio
-version: '3.1.1'
+version: '3.2.0'
 slug: little_radio_audio
 description: Internet radio with a bundled Home Assistant media player integration. No VLC.
 url: https://github.com/git-i8/little-radio
@@ -16,12 +16,18 @@ map:
 stage: experimental
 discovery:
   - little_radio
+ingress: true
+ingress_port: 8100
+panel_icon: mdi:radio
+panel_title: Little Radio
+panel_admin: true
 watchdog: 'http://[HOST]:8099/health'
 options:
   install_integration: true
   api_key: ""
   audio_output: default
   initial_volume: 70
+  station_switches: false
   stations:
     - name: triple j (NSW)
       url: https://streaming.abc-cdn.net.au/audio/hls/triplejnsw.m3u8?source=web
@@ -34,6 +40,7 @@ schema:
   api_key: password?
   audio_output: str
   initial_volume: int(0,100)
+  station_switches: bool
   stations:
     - name: str(1,100)
       url: url
