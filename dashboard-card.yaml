@@ -1,0 +1,26 @@
+# Paste into Dashboard > Edit > Add card > Manual.
+# If HA assigned different entity IDs, replace them below.
+type: vertical-stack
+cards:
+  - type: tile
+    entity: media_player.little_radio
+    name: Radio
+    icon: mdi:radio
+    state_content: now_playing
+    features_position: bottom
+    features:
+      - type: media-player-source
+      - type: media-player-playback
+        controls:
+          - media_play_pause
+          - media_stop
+      - type: media-player-volume-slider
+        show_mute_button: true
+  - type: tile
+    entity: select.little_radio_audio_output
+    name: Audio output
+    icon: mdi:speaker
+    hide_state: true
+    features:
+      - type: select-options
+        style: dropdown

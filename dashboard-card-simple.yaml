@@ -1,0 +1,11 @@
+# Alternative simple card for station, power and audio output selection.
+type: entities
+title: Radio
+show_header_toggle: false
+entities:
+  - entity: switch.little_radio_power
+    name: Power
+  - entity: select.little_radio_station
+    name: Radio station
+  - entity: select.little_radio_audio_output
+    name: Audio output

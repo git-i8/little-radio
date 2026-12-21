@@ -1,0 +1,7 @@
+"""Little Radio constants."""
+DOMAIN = "little_radio"
+LOCAL_HOST = "local-little-radio-audio"
+REPOSITORY_HOST = "1858277d-little-radio-audio"
+API_URL = f"http://{LOCAL_HOST}:8099"
+CONF_API_KEY = "api_key"
+CONF_HOST = "host"

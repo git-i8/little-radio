@@ -1,0 +1,58 @@
+# Little Radio 3.1
+
+1. Install and start this app. Keep **Install bundled Home Assistant integration** enabled and leave the API key blank for automatic setup.
+2. Restart Home Assistant Core once (Settings → System → Restart Home Assistant).
+3. Open **Settings → Devices & services** and confirm the discovered Little Radio device.
+4. Add the media player and audio output selector to your dashboard. If discovery is not shown, restart this app after Core is running. Manual setup is available through Add Integration → Little Radio using the app's internal hostname and API key found in Configuration.
+
+## Dashboard
+
+Paste into a Manual dashboard card; adjust entity IDs if different on your system.
+
+```yaml
+# Paste into Dashboard > Edit > Add card > Manual.
+# If HA assigned different entity IDs, replace them below.
+type: vertical-stack
+cards:
+  - type: tile
+    entity: media_player.little_radio
+    name: Radio
+    icon: mdi:radio
+    state_content: now_playing
+    features_position: bottom
+    features:
+      - type: media-player-source
+      - type: media-player-playback
+        controls:
+          - media_play_pause
+          - media_stop
+      - type: media-player-volume-slider
+        show_mute_button: true
+  - type: tile
+    entity: select.little_radio_audio_output
+    name: Audio output
+    icon: mdi:speaker
+    hide_state: true
+    features:
+      - type: select-options
+        style: dropdown
+
+```
+
+## Stations and speakers
+
+Set station presets in the app Configuration tab with unique names and direct HTTP(S) audio URLs. Save and restart the app. Track metadata is displayed when the station supplies it. Choose an already-connected speaker from the Audio output entity. Volume is the radio's software volume, not the shared system volume, and other audio may mix with it.
+
+## HAPass guest access
+
+Add the Little Radio media player (play/pause/stop/volume) and the individual **Little Radio Station …** switches to the guest access link. Switching a preset on starts it; switching it off stops it only if that station is active. HAPass does not document dropdown support, so the separate station switches provide a supported switch interface. The audio output selector can remain private; guests never see or need the local radio API key. Actual HAPass and HA OS operation still require live verification.
+
+## Permissions and updates
+
+The app has read/write access to Home Assistant configuration so it can install its own bundled integration into `custom_components/little_radio`. The installer checks file hashes, refuses to overwrite externally managed or modified files, and leaves other configuration files alone. Disable **Install bundled Home Assistant integration** if you maintain that integration yourself (the declared configuration mount remains). It never restarts Home Assistant automatically. Restart Core after bundled integration changes.
+
+If an older Marketplace or manual Little Radio integration is detected, remove its files through the original installer after backing up, then restart this app and Core. Keep the existing config entry if migrating v2, and use Reconfigure if the audio app hostname/key changes. Stop the old audio app first.
+
+To uninstall completely, remove the device integration entry, uninstall the app, and optionally delete the remaining `custom_components/little_radio` directory; restart Core afterward.
+
+Experimental: automated tests pass, but this version requires testing on live Home Assistant OS.

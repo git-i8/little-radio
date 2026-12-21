@@ -1,0 +1,15 @@
+# A standalone tile for the radio without an additional audio output card.
+# Audio output can still be changed via the Little Radio device/entity settings.
+type: tile
+entity: media_player.little_radio
+name: Radio
+icon: mdi:radio
+state_content: now_playing
+features:
+  - type: media-player-source
+  - type: media-player-playback
+    controls:
+      - media_play_pause
+      - media_stop
+  - type: media-player-volume-slider
+    show_mute_button: true

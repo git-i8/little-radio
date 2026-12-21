@@ -1,0 +1,16 @@
+configuration:
+  install_integration:
+    name: Install bundled Home Assistant integration
+    description: Automatically install and maintain Little Radio only. Restart Home Assistant after the first start and after integration updates. Disable to manage integration files yourself.
+  api_key:
+    name: Local API key
+    description: Leave blank to generate a secure key automatically and pair through Home Assistant discovery. For manual setup, copy it from Configuration.
+  audio_output:
+    name: Initial audio output
+    description: Default follows the system audio output. Choose any detected speaker with the Audio output entity, or configure an exact PulseAudio sink here.
+  initial_volume:
+    name: Initial radio volume (%)
+    description: Starting software volume. Later settings are remembered, independently of system volume.
+  stations:
+    name: Radio stations
+    description: Add names and direct HTTP(S) audio stream URLs for stations.

@@ -1,0 +1,12 @@
+{
+  "config": {
+    "flow_title": "Little Radio",
+    "step": {
+      "hassio_confirm": {"title": "Connect Little Radio", "description": "Little Radio Audio was discovered on your Home Assistant server. Select Submit to connect it securely. No key or hostname needs to be entered."},
+      "user": {"title": "Connect manually", "description": "Start Little Radio Audio first. Prefer Configure on its discovered device. For manual setup, use the app's internal hostname and API key from its Configuration." , "data": {"host": "Audio app hostname", "api_key": "Local API key"}},
+      "reconfigure": {"title": "Reconnect Little Radio", "description": "Enter the running app's internal hostname and its private API key from Configuration. This keeps existing entities.", "data": {"host": "Audio app hostname", "api_key": "Local API key"}}
+    },
+    "error": {"invalid_auth": "The private API key is invalid. Check the app Configuration or restart the app to rediscover it.", "invalid_host": "Enter the Little Radio Audio internal hostname (not a full URL).", "cannot_connect": "Cannot reach Little Radio Audio. Check that the add-on is running and restart it if necessary."},
+    "abort": {"already_configured": "Little Radio is already configured.", "invalid_discovery": "The discovery message did not identify a valid Little Radio app.", "reconfigure_successful": "Little Radio was reconfigured."}
+  }
+}

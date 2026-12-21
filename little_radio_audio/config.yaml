@@ -1,0 +1,39 @@
+name: Little Radio
+version: '3.1.0'
+slug: little_radio_audio
+description: Internet radio with a bundled Home Assistant media player integration. No VLC.
+url: https://github.com/git-i8/little-radio
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+audio: true
+map:
+  - type: homeassistant_config
+    read_only: false
+stage: experimental
+discovery:
+  - little_radio
+watchdog: 'http://[HOST]:8099/health'
+options:
+  install_integration: true
+  api_key: ""
+  audio_output: default
+  initial_volume: 70
+  stations:
+    - name: triple j (NSW)
+      url: https://streaming.abc-cdn.net.au/audio/hls/triplejnsw.m3u8?source=web
+    - name: Double J
+      url: https://streaming.abc-cdn.net.au/audio/hls/doublejnsw.m3u8?source=web
+    - name: triple j Unearthed
+      url: https://abc.streamguys1.com/live/triplejunearthed/icecast.audio
+schema:
+  install_integration: bool
+  api_key: password?
+  audio_output: str
+  initial_volume: int(0,100)
+  stations:
+    - name: str(1,100)
+      url: url

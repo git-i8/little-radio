@@ -1,0 +1,235 @@
+"""App API and playback state machine tests (simulated MPV and PulseAudio)."""
+import http.client
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import sys
+import threading
+import unittest
+from unittest.mock import MagicMock, patch
+
+source = Path(__file__).parents[1] / "little_radio_audio/radio_engine.py"
+sys.path.insert(0, str(source.parent))
+spec = importlib.util.spec_from_file_location("radio_engine", source)
+engine = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(engine)
+
+OPTIONS = {"audio_output": "bluez_sink.00_11_22_33_44_55.a2dp_sink", "initial_volume": 70,
+           "stations": [{"name": "A", "url": "https://example.org/a.m3u8"}, {"name": "B", "url": "https://example.org/b.aac"}]}
+KEY = "test-only-key-not-for-production-0123"
+
+
+class FakeProcess:
+    returncode = None
+    def poll(self): return self.returncode
+    def terminate(self): self.returncode = 0
+    def kill(self): self.returncode = -9
+    def wait(self, timeout=None): return self.returncode
+
+
+class TestEngine(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        directory = Path(self.tmp.name)
+        self.radio = engine.MPVRadio(OPTIONS, directory / "state.json", directory / "sock")
+        self.sinks = patch.object(self.radio, "_list_outputs", return_value={OPTIONS["audio_output"]: "Bluetooth speaker", "alsa_output.usb": "USB speaker"}).start()
+        self.ipc = patch.object(self.radio, "_ipc", return_value=False).start()
+        self.popen = patch.object(engine.subprocess, "Popen", side_effect=lambda *a, **kw: FakeProcess()).start()
+
+    def tearDown(self):
+        self.radio.stop()
+        patch.stopall()
+        self.tmp.cleanup()
+
+    def test_selection_off_and_switch_live(self):
+        self.radio.select("B")
+        self.popen.assert_not_called()
+        self.radio.play()
+        args = self.popen.call_args.args[0]
+        self.assertIn("--audio-device=pulse/" + OPTIONS["audio_output"], args)
+        self.assertEqual(args[-1], "https://example.org/b.aac")
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+        first = self.radio._proc
+        self.radio.select("A")
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(self.popen.call_args.args[0][-1], "https://example.org/a.m3u8")
+        self.radio.stop()
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+
+    def test_guest_preset_switches_only_control_the_named_station(self):
+        self.radio.play_station("B")
+        self.assertEqual(self.radio.snapshot()["station"], "B")
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+        first = self.radio._proc
+        self.radio.stop_station("A")
+        self.assertIs(self.radio._proc, first)
+        self.radio.pause()
+        self.radio.play_station("B")
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+        self.radio.play_station("A")
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(self.radio.snapshot()["station"], "A")
+        self.radio.stop_station("B")
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+        self.radio.stop_station("A")
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+
+    def test_guest_preset_rejects_unknown_url(self):
+        with self.assertRaises(engine.BadRequest):
+            self.radio.play_station("https://unapproved.example/")
+        with self.assertRaises(engine.BadRequest):
+            self.radio.stop_station("unconfigured")
+        self.popen.assert_not_called()
+
+    def test_reject_unknown_preset(self):
+        with self.assertRaises(engine.BadRequest): self.radio.select("https://unapproved.example/")
+        self.popen.assert_not_called()
+
+    def test_unavailable_speaker(self):
+        self.sinks.return_value = {}
+        with self.assertRaises(engine.RadioError): self.radio.play()
+        self.popen.assert_not_called()
+        self.assertFalse(self.radio.snapshot()["output_available"])
+
+    def test_speaker_disconnect_stops(self):
+        self.radio.play()
+        self.sinks.return_value = {}
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+        self.assertIsNone(self.radio._proc)
+
+    def test_volume_and_mute_only_mpv(self):
+        self.radio.play()
+        self.radio.set_volume(36)
+        self.ipc.assert_called_with(["set_property", "volume", 36])
+        self.radio.set_mute(True)
+        self.ipc.assert_called_with(["set_property", "mute", True])
+        self.assertEqual(self.radio.snapshot()["volume"], .36)
+        self.assertTrue(self.radio.snapshot()["muted"])
+        self.radio.stop()
+        self.radio.select("B")
+        restored = engine.MPVRadio(OPTIONS, self.radio.state_path, self.radio.socket_path)
+        self.assertEqual(restored.selected, "B")
+        self.assertEqual(restored.volume, 36)
+        self.assertTrue(restored.muted)
+        self.assertIsNone(restored._proc)
+
+    def test_stalled_stream(self):
+        self.radio.play()
+        self.ipc.return_value = True
+        self.radio._started -= 45
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+        self.assertIsNotNone(self.radio._error)
+
+    def test_switch_audio_output_while_playing_and_restore(self):
+        self.assertEqual(self.radio.snapshot()["output_selected"], "Bluetooth speaker")
+        self.radio.play()
+        first = self.radio._proc
+        self.radio.select_output("USB speaker")
+        self.assertEqual(first.returncode, 0)
+        self.assertIn("--audio-device=pulse/alsa_output.usb", self.popen.call_args.args[0])
+        self.assertEqual(self.radio.snapshot()["output_selected"], "USB speaker")
+        self.radio.stop()
+        restored = engine.MPVRadio(OPTIONS, self.radio.state_path, self.radio.socket_path)
+        self.assertEqual(restored.output, "alsa_output.usb")
+        override = engine.MPVRadio({**OPTIONS, "audio_output": "default"}, self.radio.state_path, self.radio.socket_path)
+        self.assertEqual(override.output, "default")
+
+    def test_output_dropdown_disconnected_and_duplicate_names(self):
+        self.radio.snapshot()
+        self.sinks.return_value = {"usb1": "Speaker", "usb2": "Speaker"}
+        state = self.radio.snapshot()
+        self.assertIn("Bluetooth speaker (disconnected)", state["outputs"])
+        self.assertEqual(state["output_selected"], "Bluetooth speaker (disconnected)")
+        self.assertIn("Speaker (usb1)", state["outputs"])
+        self.assertIn("Speaker (usb2)", state["outputs"])
+        self.radio.select_output("Speaker (usb2)")
+        self.assertEqual(self.radio.output, "usb2")
+        with self.assertRaises(engine.BadRequest): self.radio.select_output("arbitrary-sink")
+
+    def test_choose_output_off_does_not_start_playback(self):
+        self.radio.select_output("USB speaker")
+        self.popen.assert_not_called()
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+
+    def test_pause_resume(self):
+        self.radio.play()
+        self.radio.pause()
+        self.ipc.assert_called_with(["set_property", "pause", True])
+        self.assertEqual(self.radio.snapshot()["state"], "paused")
+        self.radio._started -= 100
+        self.assertEqual(self.radio.snapshot()["state"], "paused")
+        self.radio.play()
+        self.ipc.assert_called_with(["set_property", "pause", False])
+        self.assertEqual(self.radio.snapshot()["state"], "playing")
+
+    def test_paused_output_change_remains_paused(self):
+        self.radio.play()
+        self.radio.pause()
+        self.radio.select_output("USB speaker")
+        self.assertIn("--pause=yes", self.popen.call_args.args[0])
+        self.assertEqual(self.radio.snapshot()["state"], "paused")
+
+    def test_metadata_changes_and_fallback(self):
+        self.radio.play()
+        self.ipc.side_effect = lambda command, *a: {"icy-title": "Artist - Track"} if command == ["get_property", "metadata"] else False
+        state = self.radio.snapshot()
+        self.assertEqual(state["artist"], "Artist")
+        self.assertEqual(state["title"], "Track")
+        self.assertEqual(state["now_playing"], "Artist — Track")
+        self.ipc.side_effect = lambda command, *a: {"ARTIST":"Different", "TITLE":"Song"} if command == ["get_property", "metadata"] else False
+        self.assertEqual(self.radio.snapshot()["now_playing"], "Different — Song")
+        self.ipc.side_effect = None
+        self.ipc.return_value = False
+        self.assertEqual(self.radio.snapshot()["now_playing"], "A")
+        self.assertEqual(engine.format_track({"icy-name":"Station", "title":"Station"}, "Station"), (None, None))
+        self.assertEqual(engine.format_track({"StreamTitle":"Only Title"}, "Station"), (None, "Only Title"))
+        self.radio.stop()
+        self.assertEqual(self.radio.snapshot()["now_playing"], "A")
+
+    def test_api_end_to_end(self):
+        server = engine.ThreadingHTTPServer(("127.0.0.1", 0), engine.make_handler(self.radio, KEY))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def call(method, path, data=None, auth=True):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            headers = {"Content-Type": "application/json"}
+            if auth: headers["Authorization"] = "Bearer " + KEY
+            conn.request(method, path, json.dumps(data) if data is not None else None, headers)
+            response = conn.getresponse()
+            body = json.loads(response.read())
+            result = response.status, body
+            conn.close()
+            return result
+        try:
+            self.assertEqual(call("GET", "/health", auth=False)[0], 200)
+            self.assertEqual(call("GET", "/v1/state", auth=False)[0], 401)
+            self.assertEqual(call("POST", "/v1/play", auth=False)[0], 401)
+            self.assertEqual(call("POST", "/v1/select", {"station": "https://unapproved.example"})[0], 400)
+            self.assertEqual(call("POST", "/v1/select", {"station": "B"})[1]["station"], "B")
+            self.assertEqual(call("POST", "/v1/play")[1]["state"], "playing")
+            self.assertEqual(call("POST", "/v1/pause")[1]["state"], "paused")
+            self.assertEqual(call("POST", "/v1/play")[1]["state"], "playing")
+            self.assertEqual(call("POST", "/v1/output", {"output": "USB speaker"})[1]["output_selected"], "USB speaker")
+            self.assertEqual(call("POST", "/v1/output", {"output": "not listed"})[0], 400)
+            self.assertEqual(call("POST", "/v1/volume", {"volume": 27})[1]["volume"], .27)
+            self.assertEqual(call("POST", "/v1/volume", {"volume": 101})[0], 400)
+            self.assertEqual(call("POST", "/v1/stop")[1]["state"], "off")
+            self.assertEqual(call("POST", "/v1/play_station", {"station": "B"}, auth=False)[0], 401)
+            self.assertEqual(call("POST", "/v1/play_station", {"station": "https://unapproved.example"})[0], 400)
+            self.assertEqual(call("POST", "/v1/play_station", {"station": "B"})[1]["station"], "B")
+            self.assertEqual(call("POST", "/v1/stop_station", {"station": "A"})[1]["state"], "playing")
+            self.assertEqual(call("POST", "/v1/stop_station", {"station": "B"})[1]["state"], "off")
+            self.assertEqual(call("POST", "/v1/run", {"command": "arbitrary"})[0], 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_parse_invalid(self):
+        for rows in ([], [{"name":"A","url":"file:///tmp/a"}], [{"name":"A","url":"https://example.com"},{"name":"a","url":"https://example.org"}]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                engine.parse_stations(rows)
+
+
+if __name__ == "__main__": unittest.main()
