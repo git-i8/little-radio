@@ -1,3 +1,7 @@
+# 3.3.0
+- Reconnect paired Bluetooth speakers and scan for, pair, and connect new speakers from the Little Radio sidebar.
+- Select a connected speaker when its audio output becomes available in Home Assistant.
+
 # 3.2.0
 - Add an optional Little Radio sidebar panel with station and speaker dropdowns.
 - Use the native Station select for the dashboard and make individual preset switches opt-in.

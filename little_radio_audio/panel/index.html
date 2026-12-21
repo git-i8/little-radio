@@ -22,6 +22,18 @@
       <select id="station"></select>
       <label for="speaker">Audio output</label>
       <select id="speaker"></select>
+      <details id="bluetooth">
+        <summary>Bluetooth speakers</summary>
+        <div class="bluetooth-controls">
+          <label for="bt-speaker">Bluetooth speaker</label>
+          <select id="bt-speaker" disabled></select>
+          <div class="transport">
+            <button type="button" id="bt-connect" disabled>Reconnect speaker</button>
+            <button type="button" id="bt-scan">Scan for speakers</button>
+          </div>
+          <p id="bt-message" role="status" hidden></p>
+        </div>
+      </details>
       <div class="transport">
         <button type="button" id="play">Play</button>
         <button type="button" id="stop">Stop</button>

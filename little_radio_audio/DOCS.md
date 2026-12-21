@@ -47,7 +47,13 @@ cards:
 
 ## Stations and speakers
 
-Set station presets in the app Configuration tab with unique names and direct HTTP(S) audio URLs. Save and restart the app. The media player shows track title and artist from the stream or, for supported ABC stations, from ABC’s track listings. The station name is shown when track data is unavailable. Dropped streams reconnect automatically while Play is active. Stop or Pause cancels a pending retry. Choose an already-connected speaker from the Audio output entity. Volume is the radio's software volume, not the shared system volume, and other audio may mix with it.
+Set station presets in the app Configuration tab with unique names and direct HTTP(S) audio URLs. Save and restart the app. The media player shows track title and artist from the stream or, for supported ABC stations, from ABC’s track listings. The station name is shown when track data is unavailable. Dropped streams reconnect automatically while Play is active. Stop or Pause cancels a pending retry. Choose an available speaker from **Audio output**. Little Radio adjusts its own playback volume. Other apps can share the same output.
+
+## Bluetooth speakers
+
+Expand **Bluetooth speakers** in the Little Radio sidebar. Select a paired speaker and click **Reconnect speaker**. For a new speaker, put it in pairing mode and click **Scan for speakers**, then choose it and click **Pair and connect**. Little Radio selects the output once it appears in Home Assistant audio. If the radio stopped when the speaker disconnected, press **Play** after reconnecting.
+
+The sidebar uses the Home Assistant host's local Bluetooth adapter through BlueZ over D-Bus. Pair speakers that require a PIN or passkey from the Home Assistant host first, then reconnect them in Little Radio.
 
 ## HAPass guest access
 

@@ -9,7 +9,7 @@ import tempfile
 import sys
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 source = Path(__file__).parents[1] / "little_radio_audio/radio_engine.py"
 sys.path.insert(0, str(source.parent))
@@ -102,6 +102,32 @@ class TestEngine(unittest.TestCase):
         self.sinks.return_value = {}
         self.assertEqual(self.radio.snapshot()["state"], "off")
         self.assertIsNone(self.radio._proc)
+
+    def test_bluetooth_reconnect_waits_for_matching_sink_and_preserves_selection(self):
+        previous_sink = OPTIONS["audio_output"]
+        self.radio.play()
+        self.sinks.return_value = {}
+        self.assertEqual(self.radio.snapshot()["state"], "off")
+        self.assertEqual(self.radio.snapshot()["output_bluetooth_address"], "00:11:22:33:44:55")
+        self.assertEqual(self.radio.output, previous_sink)
+        new_sink = "bluez_output.00_11_22_33_44_55.1"
+        other_sink = "bluez_sink.00_11_22_33_44_56.a2dp_sink"
+        self.sinks.side_effect = [
+            {other_sink: "Same name"},
+            {other_sink: "Same name", new_sink: "Same name"},
+        ]
+        with patch.object(engine.time, "sleep"):
+            self.radio.use_bluetooth_output("00:11:22:33:44:55")
+        self.sinks.side_effect = None
+        self.sinks.return_value = {new_sink: "Same name"}
+        state = self.radio.snapshot()
+        self.assertEqual(state["output"], new_sink)
+        self.assertTrue(state["output_available"])
+        self.assertIsNone(state["error"])
+        self.assertEqual(state["state"], "off")
+        self.assertEqual(self.popen.call_count, 1)
+        restored = engine.MPVRadio(OPTIONS, self.radio.state_path, self.radio.socket_path)
+        self.assertEqual(restored.output, new_sink)
 
     def test_volume_and_mute_only_mpv(self):
         self.radio.play()
@@ -206,19 +232,25 @@ class TestEngine(unittest.TestCase):
         self.assertIsNone(self.radio._abc_track)
 
     def test_ingress_requires_supervisor_and_header_for_controls(self):
-        with engine.ThreadingHTTPServer(("127.0.0.1", 0), engine.make_handler(self.radio, KEY, ingress=True)) as server:
+        bluetooth = Mock()
+        bluetooth.run.side_effect = lambda action, device: (
+            {"name": "Test speaker"} if action == "connect" else {"devices": []}
+        )
+        handler = engine.make_handler(self.radio, KEY, ingress=True, bluetooth=bluetooth)
+        with engine.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
 
-            def call(method, path, headers=None):
+            def call(method, path, headers=None, data=None):
                 with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)) as conn:
-                    conn.request(method, path, headers=headers or {})
+                    conn.request(method, path, json.dumps(data) if data is not None else None, headers=headers or {})
                     response = conn.getresponse()
                     return response.status, response.read()
 
             try:
                 self.assertEqual(call("GET", "/")[0], 403)
                 self.assertEqual(call("GET", "/v1/state")[0], 403)
+                self.assertEqual(call("GET", "/v1/bluetooth")[0], 403)
                 with patch.object(engine, "SUPERVISOR_IP", "127.0.0.1"):
                     status, page = call("GET", "/")
                     self.assertEqual(status, 200)
@@ -227,6 +259,17 @@ class TestEngine(unittest.TestCase):
                     self.assertEqual(call("GET", "/radio.js")[0], 200)
                     self.assertEqual(call("POST", "/v1/play")[0], 403)
                     self.assertEqual(call("POST", "/v1/play", {"X-Little-Radio": "1"})[0], 200)
+                    self.assertEqual(call("POST", "/v1/bluetooth/scan")[0], 403)
+                    self.assertEqual(call("POST", "/v1/bluetooth/connect")[0], 403)
+                    bluetooth.run.assert_not_called()
+                    headers = {"X-Little-Radio": "1"}
+                    self.assertEqual(call("GET", "/v1/bluetooth")[0], 200)
+                    self.assertEqual(call("POST", "/v1/bluetooth/scan", headers)[0], 200)
+                    device = "/org/bluez/hci0/dev_00_11_22_33_44_55"
+                    status, body = call("POST", "/v1/bluetooth/connect", headers, {"device": device})
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(body)["name"], "Test speaker")
+                    bluetooth.run.assert_called_with("connect", device)
             finally:
                 server.shutdown()
                 thread.join()
@@ -314,6 +357,9 @@ class TestEngine(unittest.TestCase):
         try:
             self.assertEqual(call("GET", "/health", auth=False)[0], 200)
             self.assertEqual(call("GET", "/v1/state", auth=False)[0], 401)
+            self.assertEqual(call("GET", "/v1/bluetooth")[0], 404)
+            self.assertEqual(call("POST", "/v1/bluetooth/scan")[0], 404)
+            self.assertEqual(call("POST", "/v1/bluetooth/connect")[0], 404)
             self.assertEqual(call("POST", "/v1/play", auth=False)[0], 401)
             self.assertEqual(call("POST", "/v1/select", {"station": "https://unapproved.example"})[0], 400)
             self.assertEqual(call("POST", "/v1/select", {"station": "B"})[1]["station"], "B")

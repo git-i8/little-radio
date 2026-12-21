@@ -1,21 +1,23 @@
-"""Local, preset-only internet radio engine for HAOS. No VLC or external Python packages."""
+"""Local, preset-only internet radio engine for Home Assistant OS."""
 import hmac
-import re
-from collections import Counter
-from datetime import datetime
-from setup_key import ensure_api_key, register_discovery
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
 import threading
 import time
+from collections import Counter
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+
+from bluetooth_audio import BluetoothAudio, BluetoothError
+from setup_key import ensure_api_key, register_discovery
 
 LOG = logging.getLogger("little_radio")
 PORT = 8099
@@ -25,6 +27,9 @@ OPTIONS_PATH = Path("/data/options.json")
 STATE_PATH = Path("/data/radio-state.json")
 SOCKET_PATH = Path("/tmp/little-radio-mpv.sock")
 DEFAULT_OUTPUT_LABEL = "System default"
+BLUETOOTH_SINK = re.compile(r"bluez_(?:sink|output)\.((?:[0-9A-F]{2}_){5}[0-9A-F]{2})(?:\.|$)", re.IGNORECASE)
+OUTPUT_UNAVAILABLE = "Audio output unavailable. Turn on and reconnect the speaker."
+OUTPUT_DISCONNECTED = "Audio output disconnected. Reconnect your speaker and press Play."
 RETRY_DELAYS = (2, 5, 10, 20, 40, 60)
 STALL_TIMEOUT = 45
 ABC_STREAMS = {
@@ -48,6 +53,11 @@ class RadioError(Exception):
 
 class BadRequest(RadioError):
     pass
+
+
+def bluetooth_address(sink):
+    match = BLUETOOTH_SINK.match(sink)
+    return match[1].replace("_", ":").upper() if match else None
 
 
 def parse_stations(rows):
@@ -213,21 +223,42 @@ class MPVRadio:
     def select_output(self, label):
         with self._lock:
             sinks = self._list_outputs()
-            choices, current = self._output_choices(sinks)
+            choices, _ = self._output_choices(sinks)
             if not isinstance(label, str) or label not in choices:
                 raise BadRequest("Choose a listed audio output")
             target = choices[label]
-            if target == self.output:
-                return
-            if target != "default" and target not in sinks:
+            if target != self.output and target != "default" and target not in sinks:
                 raise BadRequest("Audio output is disconnected")
-            was_on, paused = self._proc is not None or self._retry_at is not None, self._paused
-            self.output = target
-            self.output_label = label
-            self._save()
-            if was_on:
-                self._cancel_retry()
-                self._start(paused=paused)
+            self._select_output(target, label, sinks)
+
+    def _select_output(self, target, label, sinks):
+        if self._error in {OUTPUT_UNAVAILABLE, OUTPUT_DISCONNECTED} and (target == "default" or target in sinks):
+            self._error = None
+        if target == self.output:
+            return
+        was_on, paused = self._proc is not None or self._retry_at is not None, self._paused
+        self.output = target
+        self.output_label = label
+        self._save()
+        if was_on:
+            self._cancel_retry()
+            self._start(paused=paused, sinks=sinks)
+
+    def use_bluetooth_output(self, address):
+        # PulseAudio may publish the sink several seconds after BlueZ connects.
+        deadline = time.monotonic() + 8
+        while True:
+            with self._lock:
+                sinks = self._list_outputs()
+                choices, _ = self._output_choices(sinks)
+                for label, sink in choices.items():
+                    if sink in sinks and bluetooth_address(sink) == address:
+                        self._select_output(sink, label, sinks)
+                        return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.4)
+        raise RadioError("Bluetooth connected, but Home Assistant has no audio output for this speaker yet.")
 
     def _ipc(self, command, timeout=0.7):
         # The raw mpv IPC socket never leaves this container; the HTTP API exposes only fixed commands.
@@ -285,7 +316,7 @@ class MPVRadio:
         self._stop_process()
         self._paused = paused
         if not self._output_available(sinks):
-            self._error = "Audio output unavailable. Turn on and reconnect the speaker."
+            self._error = OUTPUT_UNAVAILABLE
             raise RadioError(self._error)
         self._error = None
         audio_flag = "--ao=pulse" if self.output == "default" else f"--audio-device=pulse/{self.output}"
@@ -422,7 +453,7 @@ class MPVRadio:
             return "paused" if self._paused else "off"
         if not self._output_available(sinks):
             self.stop()
-            self._error = "Audio output disconnected. Reconnect your speaker and press Play."
+            self._error = OUTPUT_DISCONNECTED
             return "off"
         now = time.monotonic()
         if self._proc is not None and not self._playing_process():
@@ -472,11 +503,12 @@ class MPVRadio:
             return {"state": state, "station": self.selected, "stations": list(self.stations),
                     "volume": self.volume / 100, "muted": self.muted, "output": self.output,
                     "outputs": list(choices), "output_selected": selected_label, "output_available": output_ok,
+                    "output_bluetooth_address": bluetooth_address(self.output),
                     "artist": artist, "title": title, "now_playing": now_playing, "error": self._error,
                     "station_switches": self.station_switches}
 
 
-def make_handler(radio, api_key, *, ingress=False):
+def make_handler(radio, api_key, *, ingress=False, bluetooth=None):
     key = api_key.encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -529,8 +561,19 @@ def make_handler(radio, api_key, *, ingress=False):
             elif ingress or self.authorized():
                 if self.path == "/v1/state":
                     self.send_json(200, radio.snapshot())
+                elif ingress and bluetooth is not None and self.path == "/v1/bluetooth":
+                    self.handle_bluetooth("list")
                 else:
                     self.send_json(404, {"error": "Not found"})
+
+        def handle_bluetooth(self, action, device=None):
+            try:
+                result = bluetooth.run(action, device)
+                if action == "connect":
+                    result = {"name": result["name"], "radio": radio.snapshot()}
+                self.send_json(200, result)
+            except (BluetoothError, RadioError) as exc:
+                self.send_json(503, {"error": str(exc)})
 
         def do_POST(self):
             if not self.authorized():
@@ -542,6 +585,15 @@ def make_handler(radio, api_key, *, ingress=False):
                 body = json.loads(self.rfile.read(length)) if length else {}
                 if not isinstance(body, dict):
                     raise ValueError
+                if ingress and bluetooth is not None and self.path == "/v1/bluetooth/scan":
+                    self.handle_bluetooth("scan")
+                    return
+                if ingress and bluetooth is not None and self.path == "/v1/bluetooth/connect":
+                    device = body.get("device")
+                    if not isinstance(device, str) or len(device) > 80:
+                        raise ValueError
+                    self.handle_bluetooth("connect", device)
+                    return
                 actions = {
                     "/v1/play": (radio.play, ()), "/v1/pause": (radio.pause, ()), "/v1/stop": (radio.stop, ()),
                     "/v1/select": (radio.select, (body.get("station"),)),
@@ -574,7 +626,9 @@ def main():
         raise SystemExit(str(exc)) from None
     radio = MPVRadio(options)
     server = ThreadingHTTPServer(("0.0.0.0", PORT), make_handler(radio, api_key))
-    panel = ThreadingHTTPServer(("0.0.0.0", INGRESS_PORT), make_handler(radio, api_key, ingress=True))
+    bluetooth = BluetoothAudio(radio.use_bluetooth_output)
+    panel = ThreadingHTTPServer(("0.0.0.0", INGRESS_PORT),
+                                make_handler(radio, api_key, ingress=True, bluetooth=bluetooth))
     server.daemon_threads = True
     panel.daemon_threads = True
     stopping = threading.Event()

@@ -27,7 +27,9 @@ HAPass documents support for media-player play/pause/stop/volume and ordinary sw
 
 In HAPass, add the Little Radio media player and whichever individual station switches guests are allowed to use to the guest link. Keep the Audio output selector private. Use HAPass's ordinary scoped guest token; guests never need Little Radio's local API key. This is designed against the documented HAPass controls, not yet tested with a live HAPass installation. See https://github.com/Rohithkadaveru/ha-pass#supported-entity-types.
 
- The Bluetooth speaker needs to be connected to Home Assistant already. Choose a detected output by its display name. Audio may mix with doorbell or other audio programs using the same PulseAudio sink; the radio volume is independent of the system sink volume. The app does not alter the system volume or connect Bluetooth speakers itself.
+Open **Bluetooth speakers** in the Little Radio sidebar. Choose a paired speaker and click **Reconnect speaker**. For a new speaker, put it in pairing mode, click **Scan for speakers**, then select it and click **Pair and connect**. Little Radio selects it when Home Assistant exposes the audio output. If playback stopped when the speaker disconnected, press **Play** to resume.
+
+Bluetooth controls use a local Bluetooth adapter on the Home Assistant host and require Home Assistant's audio service to expose the speaker as an output. Speakers that prompt for a PIN or passkey can be paired from the Home Assistant host first. Little Radio's volume is independent of system volume, and other audio may mix on the same output.
 
 Use the app's Configuration tab to change direct radio stream URLs and preset names. Save and restart after modifying them. Little Radio uses track tags from the stream or ABC’s published listings for supported ABC streams. It shows the station name when track data is unavailable. If a stream drops, Little Radio retries automatically with increasing delays and keeps the station, speaker, volume and mute settings. Pause and Stop cancel reconnection.
 
@@ -49,4 +51,4 @@ Remove the Little Radio integration entry from Devices & services, then uninstal
 
 ## Development status
 
-Experimental v3.2.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. The container has not yet been built and tested on a live Home Assistant OS host. Actual stream availability, Bluetooth output and integration discovery must be verified on the target system.
+Experimental v3.3.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. Bluetooth pairing and audio output require verification on a live Home Assistant OS host.
