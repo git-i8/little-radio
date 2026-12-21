@@ -9,7 +9,7 @@ Little Radio is an internet radio for Home Assistant OS, with a native media pla
 3. Find and install **Little Radio**. The app is built locally for amd64 or aarch64.
 4. Start it with default Configuration. Leave the API key blank; the app creates a private key automatically and installs its bundled integration in Home Assistant's configuration directory.
 5. Restart **Home Assistant Core** once to load the new integration (Settings → System → Restart Home Assistant). Do not merely restart the app.
-6. Go to **Settings → Devices & services → Discovered**, select **Little Radio**, then **Configure** and confirm. If it does not appear, restart the Little Radio app once after Core has finished restarting. If discovery is still missing, add the Little Radio integration from the standard Add Integration menu (not Marketplace); use the app's internal hostname (default for this repository: `1858277d-little-radio-audio`) and the private key from its Configuration. 
+6. Go to **Settings → Devices & services → Discovered**, select **Little Radio**, then **Configure** and confirm. This creates the **Little Radio** device and its media player, switches and selectors. If the discovery card is missing, check the app log for discovery registration or open **Add Integration → Little Radio**. For manual setup, use the app's internal hostname (`1858277d-little-radio-audio` for this repository) and the private key from its Configuration.
 
 Add the native media player to your dashboard, or paste [dashboard-card.yaml](dashboard-card.yaml) into a Manual dashboard card for station, speaker, track and playback controls together. If Home Assistant chose different entity IDs, update the YAML.
 

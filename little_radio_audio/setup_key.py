@@ -1,18 +1,31 @@
 """Generate a private key once and save it to the app's own Configuration."""
+from http.client import HTTPConnection
 import json
 import logging
 import os
 import secrets
 import re
 import socket
-from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 LOG = logging.getLogger("little_radio")
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+class SupervisorSocketConnection(HTTPConnection):
+    """Connect to the Supervisor socket provided to this app."""
+
+    def __init__(self, path):
+        super().__init__("supervisor", timeout=10)
+        self.path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(self.timeout)
+            sock.connect(self.path)
+        except OSError:
+            sock.close()
+            raise
+        self.sock = sock
 
 
 def valid_key(key):
@@ -20,14 +33,25 @@ def valid_key(key):
 
 
 def supervisor_request(path, method="GET", data=None):
-    token = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
-    if not token:
-        raise RuntimeError("Supervisor token unavailable")
-    req = Request(f"http://supervisor{path}", method=method,
-                  data=json.dumps(data).encode() if data is not None else None,
-                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with build_opener(NoRedirect()).open(req, timeout=10) as response:
-        payload = json.load(response)
+    headers = {"Content-Type": "application/json"}
+    if socket_path := os.environ.get("SUPERVISOR_SOCKET"):
+        connection = SupervisorSocketConnection(socket_path)
+    else:
+        token = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASSIO_TOKEN")
+        if not token:
+            raise RuntimeError("Supervisor credentials unavailable")
+        headers["Authorization"] = f"Bearer {token}"
+        connection = HTTPConnection("supervisor", timeout=10)
+
+    body = json.dumps(data).encode() if data is not None else None
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise RuntimeError(f"Supervisor returned HTTP {response.status}")
+            payload = json.load(response)
+    finally:
+        connection.close()
     if payload.get("result") != "ok":
         raise RuntimeError("Supervisor request rejected")
     return payload.get("data")
@@ -66,5 +90,22 @@ def announce_to_home_assistant(key, request=supervisor_request, hostname=socket.
     if not re.fullmatch(r"(?:local|[0-9a-f]{8})-little-radio-audio", host):
         raise RuntimeError("Unable to identify the Little Radio app's internal host")
     result = request("/discovery", "POST", {"service": "little_radio", "config": {"host": host, "port": 8099, "api_key": key}})
-    LOG.info("Little Radio discovery sent to Home Assistant. Open Devices & services to configure the discovered radio.")
+    LOG.info("Supervisor registered Little Radio discovery (%s). Open Devices & services and select Configure.", host)
     return result
+
+
+def register_discovery(key, stopping, announce=announce_to_home_assistant):
+    """Retry transient startup failures without delaying the audio API."""
+    delay = 5
+    while not stopping.is_set():
+        try:
+            announce(key)
+        except Exception as exc:
+            # Only report the error type because response bodies may include credentials.
+            LOG.warning("Little Radio discovery request failed (%s). Retrying in %s seconds.",
+                        type(exc).__name__, delay)
+        else:
+            return
+        if stopping.wait(delay):
+            return
+        delay = min(delay * 2, 60)

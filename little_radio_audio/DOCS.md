@@ -2,8 +2,8 @@
 
 1. Install and start this app. Keep **Install bundled Home Assistant integration** enabled and leave the API key blank for automatic setup.
 2. Restart Home Assistant Core once (Settings → System → Restart Home Assistant).
-3. Open **Settings → Devices & services** and confirm the discovered Little Radio device.
-4. Add the media player and audio output selector to your dashboard. If discovery is not shown, restart this app after Core is running. Manual setup is available through Add Integration → Little Radio using the app's internal hostname and API key found in Configuration.
+3. Open **Settings → Devices & services → Discovered**. Select **Configure** on Little Radio and confirm to create the device and its entities. If the discovery card is missing, check the app log for discovery registration. You can also use **Add Integration → Little Radio** with the app's internal hostname and the API key from Configuration.
+4. Add the media player and audio output selector to your dashboard.
 
 ## Dashboard
 

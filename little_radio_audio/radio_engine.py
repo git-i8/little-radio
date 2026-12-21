@@ -2,7 +2,7 @@
 import hmac
 import re
 from collections import Counter
-from setup_key import ensure_api_key, announce_to_home_assistant
+from setup_key import ensure_api_key, register_discovery
 import json
 import logging
 import os
@@ -456,13 +456,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGINT, terminate)
     threading.Thread(target=monitor, daemon=True).start()
-    def discover():
-        try:
-            announce_to_home_assistant(api_key)
-        except Exception:
-            # Keep playback/API working if discovery is unavailable, and never log the key.
-            LOG.warning("Discovery unavailable. Add Little Radio manually using the app host and key from Configuration.")
-    threading.Thread(target=discover, daemon=True).start()
+    threading.Thread(target=register_discovery, args=(api_key, stopping), daemon=True).start()
     LOG.info("Little Radio ready. Output: %s. Private API port: %s.", radio.output, PORT)
     try:
         server.serve_forever()

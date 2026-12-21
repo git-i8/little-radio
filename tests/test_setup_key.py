@@ -1,13 +1,89 @@
 """Authentication initialization tests with a simulated Supervisor."""
+import json
+import os
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import UnixStreamServer
 import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parents[1] / "little_radio_audio"))
-from setup_key import ensure_api_key, valid_key, announce_to_home_assistant
+from setup_key import (
+    announce_to_home_assistant,
+    ensure_api_key,
+    register_discovery,
+    supervisor_request,
+    valid_key,
+)
 
 
 class TestKey(unittest.TestCase):
+    def test_socket_discovery_without_supervisor_token(self):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append((self.path, self.headers.get("Authorization"), data))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"result":"ok","data":{"uuid":"test"}}')
+
+            def log_message(self, *args):
+                pass
+
+        key = "a-test-key-only-for-discovery"
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "supervisor.sock")
+            with UnixStreamServer(path, Handler) as server:
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    with patch.dict(os.environ, {"SUPERVISOR_SOCKET": path}, clear=True):
+                        result = announce_to_home_assistant(key, hostname=lambda: "local-little-radio-audio")
+                finally:
+                    server.shutdown()
+                    thread.join()
+        self.assertEqual(result, {"uuid": "test"})
+        self.assertEqual(requests, [
+            ("/discovery", None, {
+                "service": "little_radio",
+                "config": {"host": "local-little-radio-audio", "port": 8099, "api_key": key},
+            })
+        ])
+
+    def test_legacy_supervisor_connection_sends_token(self):
+        with (
+            patch.dict(os.environ, {"HASSIO_TOKEN": "test-token"}, clear=True),
+            patch("setup_key.HTTPConnection") as connect,
+        ):
+            connection = connect.return_value
+            response = connection.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b'{"result":"ok","data":{"slug":"local_little_radio_audio"}}'
+            self.assertEqual(supervisor_request("/addons/self/info"), {"slug": "local_little_radio_audio"})
+        connect.assert_called_once_with("supervisor", timeout=10)
+        connection.request.assert_called_once_with(
+            "GET", "/addons/self/info", body=None,
+            headers={"Content-Type": "application/json", "Authorization": "Bearer test-token"},
+        )
+        connection.close.assert_called_once()
+
+    def test_discovery_retries_after_temporary_failure(self):
+        key = "a-test-key-only-for-discovery"
+        stopping = Mock()
+        stopping.is_set.return_value = False
+        stopping.wait.return_value = False
+        announce = Mock(side_effect=[OSError("response with private details"), {}])
+        with self.assertLogs("little_radio", "WARNING") as warnings:
+            register_discovery(key, stopping, announce)
+        self.assertEqual(announce.call_count, 2)
+        announce.assert_called_with(key)
+        stopping.wait.assert_called_once_with(5)
+        self.assertNotIn("private details", "\n".join(warnings.output))
+
     def test_discovery_uses_supervisor_and_private_hostname(self):
         request=Mock(return_value={"uuid":"test"})
         key="test-key-that-is-long-enough-for-discovery"

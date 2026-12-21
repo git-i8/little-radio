@@ -1,5 +1,5 @@
 name: Little Radio
-version: '3.1.0'
+version: '3.1.1'
 slug: little_radio_audio
 description: Internet radio with a bundled Home Assistant media player integration. No VLC.
 url: https://github.com/git-i8/little-radio

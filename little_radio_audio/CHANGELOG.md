@@ -1,3 +1,7 @@
+# 3.1.1
+- Use the Supervisor socket when provided and retain support for token-based Supervisor connections.
+- Retry Little Radio discovery after a temporary Supervisor failure.
+
 # 3.1.0
 - Add one native Home Assistant switch per station for HAPass and other guest dashboards.
 - Start a selected preset atomically; stop a preset only when it is active.
