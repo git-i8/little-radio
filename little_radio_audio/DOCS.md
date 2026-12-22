@@ -53,6 +53,8 @@ Set station presets in the app Configuration tab with unique names and direct HT
 
 Expand **Bluetooth speakers** in the Little Radio sidebar. Select a paired speaker and click **Reconnect speaker**. For a new speaker, put it in pairing mode and click **Scan for speakers**, then choose it and click **Pair and connect**. Little Radio selects the output once it appears in Home Assistant audio. If the radio stopped when the speaker disconnected, press **Play** after reconnecting.
 
+With your Bluetooth speaker selected as the audio output, press its play/pause button to pause or resume Little Radio. The UE Boom's Pause command acts as a toggle, and a press starts the selected station when the radio is stopped.
+
 The sidebar uses the Home Assistant host's local Bluetooth adapter through BlueZ over D-Bus. Pair speakers that require a PIN or passkey from the Home Assistant host first, then reconnect them in Little Radio.
 
 ## HAPass guest access

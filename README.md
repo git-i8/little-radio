@@ -29,6 +29,8 @@ In HAPass, add the Little Radio media player and whichever individual station sw
 
 Open **Bluetooth speakers** in the Little Radio sidebar. Choose a paired speaker and click **Reconnect speaker**. For a new speaker, put it in pairing mode, click **Scan for speakers**, then select it and click **Pair and connect**. Little Radio selects it when Home Assistant exposes the audio output. If playback stopped when the speaker disconnected, press **Play** to resume.
 
+Press the connected speaker's play/pause button to control Little Radio when that speaker is the radio's audio output. The UE Boom's Pause command toggles playback.
+
 Bluetooth controls use a local Bluetooth adapter on the Home Assistant host and require Home Assistant's audio service to expose the speaker as an output. Speakers that prompt for a PIN or passkey can be paired from the Home Assistant host first. Little Radio's volume is independent of system volume, and other audio may mix on the same output.
 
 Use the app's Configuration tab to change direct radio stream URLs and preset names. Save and restart after modifying them. Little Radio uses track tags from the stream or ABC’s published listings for supported ABC streams. It shows the station name when track data is unavailable. If a stream drops, Little Radio retries automatically with increasing delays and keeps the station, speaker, volume and mute settings. Pause and Stop cancel reconnection.
@@ -51,4 +53,4 @@ Remove the Little Radio integration entry from Devices & services, then uninstal
 
 ## Development status
 
-Experimental v3.3.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. Bluetooth pairing and audio output require verification on a live Home Assistant OS host.
+Experimental v3.4.0. Local automated tests exercise the API client, simulated audio engine, authentication/discovery payload and scoped installer. Bluetooth pairing, audio output and media buttons require verification on a live Home Assistant OS host.

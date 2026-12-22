@@ -129,6 +129,40 @@ class TestEngine(unittest.TestCase):
         restored = engine.MPVRadio(OPTIONS, self.radio.state_path, self.radio.socket_path)
         self.assertEqual(restored.output, new_sink)
 
+    def test_bluetooth_pause_button_toggles_playback(self):
+        address = "00:11:22:33:44:55"
+        self.assertEqual(self.radio.bluetooth_playback(), (address, "Stopped"))
+        self.assertEqual(self.radio.bluetooth_button(address, toggle=True), "Playing")
+        self.assertEqual(self.radio.bluetooth_button(address, toggle=True), "Paused")
+        self.ipc.assert_called_with(["set_property", "pause", True])
+        self.assertEqual(self.radio.bluetooth_button(address, toggle=True), "Playing")
+        self.ipc.assert_called_with(["set_property", "pause", False])
+        self.assertEqual(self.radio.bluetooth_button(address, toggle=False), "Playing")
+        self.assertEqual(self.popen.call_count, 1)
+
+    def test_bluetooth_pause_button_cancels_stream_retry(self):
+        self.radio.play()
+        self.radio._proc.returncode = 0
+        self.radio.monitor_playback()
+        self.assertIsNotNone(self.radio._retry_at)
+        self.assertEqual(self.radio.bluetooth_button("00:11:22:33:44:55", toggle=True), "Paused")
+        self.assertIsNone(self.radio._retry_at)
+        self.assertEqual(self.popen.call_count, 1)
+
+    def test_bluetooth_button_matches_current_output_including_system_default(self):
+        address = "00:11:22:33:44:55"
+        self.radio.select_output("USB speaker")
+        self.assertIsNone(self.radio.bluetooth_button(address, toggle=True))
+        self.popen.assert_not_called()
+        self.radio.select_output("System default")
+        with patch.object(engine.subprocess, "run") as run:
+            run.return_value.stdout = OPTIONS["audio_output"] + "\n"
+            self.assertEqual(self.radio.bluetooth_playback(), (address, "Stopped"))
+            self.assertEqual(self.radio.bluetooth_button(address, toggle=True), "Playing")
+            run.return_value.stdout = "alsa_output.usb\n"
+            self.assertIsNone(self.radio.bluetooth_button(address, toggle=True))
+            self.assertEqual(self.radio.bluetooth_playback(), (None, "Playing"))
+
     def test_volume_and_mute_only_mpv(self):
         self.radio.play()
         self.radio.set_volume(36)

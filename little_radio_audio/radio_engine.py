@@ -260,6 +260,41 @@ class MPVRadio:
             time.sleep(0.4)
         raise RadioError("Bluetooth connected, but Home Assistant has no audio output for this speaker yet.")
 
+    def _bluetooth_output_address(self):
+        sink = self.output
+        if sink == "default":
+            try:
+                result = subprocess.run(["pactl", "get-default-sink"], capture_output=True,
+                                        text=True, timeout=1, check=True)
+                sink = result.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                return None
+        return bluetooth_address(sink)
+
+    def _bluetooth_playback_status(self):
+        if self._paused:
+            return "Paused"
+        if self._playing_process() or self._retry_at is not None:
+            return "Playing"
+        return "Stopped"
+
+    def bluetooth_playback(self):
+        with self._lock:
+            return self._bluetooth_output_address(), self._bluetooth_playback_status()
+
+    def bluetooth_button(self, address, toggle):
+        with self._lock:
+            if not address or address != self._bluetooth_output_address():
+                return None
+            try:
+                if self._bluetooth_playback_status() != "Playing":
+                    self.play()
+                elif toggle:
+                    self.pause()
+            except RadioError as exc:
+                LOG.warning("Bluetooth media button could not change playback: %s", exc)
+            return self._bluetooth_playback_status()
+
     def _ipc(self, command, timeout=0.7):
         # The raw mpv IPC socket never leaves this container; the HTTP API exposes only fixed commands.
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
@@ -618,6 +653,8 @@ def make_handler(radio, api_key, *, ingress=False, bluetooth=None):
 
 
 def main():
+    from bluetooth_player import watch_bluetooth_player
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     options = json.loads(OPTIONS_PATH.read_text())
     try:
@@ -651,6 +688,7 @@ def main():
     signal.signal(signal.SIGINT, terminate)
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=monitor_abc, daemon=True).start()
+    threading.Thread(target=watch_bluetooth_player, args=(radio, stopping), daemon=True).start()
     threading.Thread(target=panel.serve_forever, daemon=True).start()
     threading.Thread(target=register_discovery, args=(api_key, stopping), daemon=True).start()
     LOG.info("Little Radio ready. Output: %s. Private API port: %s.", radio.output, PORT)

@@ -1,6 +1,6 @@
 """Control local Bluetooth audio devices through the host's BlueZ service."""
 import asyncio
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 import re
 import threading
 
@@ -20,6 +20,22 @@ class BluetoothError(Exception):
 
 class BlueZError(Exception):
     pass
+
+
+@asynccontextmanager
+async def bluez_connection():
+    from dbus_next import BusType
+    from dbus_next.aio import MessageBus
+
+    bus = MessageBus(bus_type=BusType.SYSTEM)
+    try:
+        await asyncio.wait_for(bus.connect(), timeout=4)
+        yield BlueZ(bus)
+    finally:
+        bus.disconnect()
+        if bus.unique_name is not None:
+            with suppress(OSError, EOFError, TimeoutError):
+                await asyncio.wait_for(bus.wait_for_disconnect(), timeout=1)
 
 
 def audio_devices(objects, nearby=()):
@@ -147,40 +163,30 @@ class BluetoothAudio:
             self._lock.release()
 
     async def _session(self, action, device):
-        from dbus_next import BusType, Variant
-        from dbus_next.aio import MessageBus
+        from dbus_next import Variant
         from dbus_next.errors import AuthError, InvalidAddressError
 
-        bus = None
         try:
-            bus = MessageBus(bus_type=BusType.SYSTEM)
-            await asyncio.wait_for(bus.connect(), timeout=4)
-            bluez = BlueZ(bus)
-            objects = await bluez.objects()
-            if action == "scan":
-                objects, self._nearby = await bluez.scan(objects)
-            devices = audio_devices(objects, self._nearby)
-            if action != "connect":
-                return {"devices": devices}
+            async with bluez_connection() as bluez:
+                objects = await bluez.objects()
+                if action == "scan":
+                    objects, self._nearby = await bluez.scan(objects)
+                devices = audio_devices(objects, self._nearby)
+                if action != "connect":
+                    return {"devices": devices}
 
-            target = next((row for row in devices if row["id"] == device), None)
-            if target is None:
-                raise BluetoothError("Choose a paired speaker or scan for nearby speakers again.")
-            adapter = objects[device][DEVICE].get("Adapter")
-            if not objects.get(adapter, {}).get(ADAPTER, {}).get("Powered"):
-                raise BluetoothError("The speaker's Bluetooth adapter is off or unavailable.")
-            if not target["paired"]:
-                await bluez.pair(device)
-                await bluez.call(device, PROPERTIES, "Set", "ssv", (DEVICE, "Trusted", Variant("b", True)))
-            await bluez.connect_audio(device)
-            return target
+                target = next((row for row in devices if row["id"] == device), None)
+                if target is None:
+                    raise BluetoothError("Choose a paired speaker or scan for nearby speakers again.")
+                adapter = objects[device][DEVICE].get("Adapter")
+                if not objects.get(adapter, {}).get(ADAPTER, {}).get("Powered"):
+                    raise BluetoothError("The speaker's Bluetooth adapter is off or unavailable.")
+                if not target["paired"]:
+                    await bluez.pair(device)
+                    await bluez.call(device, PROPERTIES, "Set", "ssv", (DEVICE, "Trusted", Variant("b", True)))
+                await bluez.connect_audio(device)
+                return target
         except TimeoutError as exc:
             raise BluetoothError("Bluetooth did not respond in time. Try again with the speaker turned on.") from exc
         except (AuthError, BlueZError, InvalidAddressError, OSError, EOFError) as exc:
             raise BluetoothError("Could not access Bluetooth on Home Assistant. Check the local adapter and app access.") from exc
-        finally:
-            if bus is not None:
-                bus.disconnect()
-                if bus.unique_name is not None:
-                    with suppress(OSError, EOFError, TimeoutError):
-                        await asyncio.wait_for(bus.wait_for_disconnect(), timeout=1)

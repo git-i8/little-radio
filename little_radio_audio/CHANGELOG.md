@@ -1,3 +1,6 @@
+# 3.4.0
+- Use the selected Bluetooth speaker's media button to pause or resume Little Radio.
+
 # 3.3.0
 - Reconnect paired Bluetooth speakers and scan for, pair, and connect new speakers from the Little Radio sidebar.
 - Select a connected speaker when its audio output becomes available in Home Assistant.
